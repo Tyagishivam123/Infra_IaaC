@@ -1,0 +1,112 @@
+जो line तुमने दी है, उसका मतलब और काम:
+for_each = { for r in var.lb_config.rules : r.name => r }
+
+
+और
+
+for_each = { for p in var.lb_config.probes : p.name => p }
+
+
+और फिर
+
+for bp_name in each.value.backend_p\ool_names :
+
+1. for_each = { for r in var.lb_config.rules : r.name => r }
+
+Terraform का for_each एक map या set को iterate करता है।
+
+पर तुम्हारे पास var.lb_config.rules जैसे list (array) है।
+
+for ... in ... expression से हम उस list को map में बदल रहे हैं।
+
+मतलब:
+
+var.lb_config.rules में हर rule एक object होता है।
+
+हर rule का एक unique नाम होता है, जैसे r.name।
+
+हम एक ऐसा map बना रहे हैं जहाँ key = rule का नाम और value = पूरा rule object।
+
+Result:
+{
+  "rule1" = { name = "rule1", ... },
+  "rule2" = { name = "rule2", ... },
+  ...
+}
+
+
+Terraform अब इस map को use करके हर rule के लिए अलग resource बनाएगा, 
+और उन्हें name से index करेगा।
+
+2. इसी तरह:
+for_each = { for p in var.lb_config.probes : p.name => p }
+
+
+ये भी probes की list को map में बदल रहा है।
+
+Key probe का नाम है, value probe का पूरा object।
+
+3. for bp_name in each.value.backend_pool_names :
+
+यह एक list comprehension है।
+
+each.value.backend_pool_names मतलब:
+current rule/probe के अंदर जो backend_pool_names की list है, उसे loop करो।
+
+हर backend_pool_name के लिए कुछ expression लिख सकते हैं (उदाहरण में backend
+ pool के IDs निकालना).
+
+🔥 पूरी बात का उदाहरण:
+variable "lb_config" {
+  type = object({
+    rules = list(object({
+      name               = string
+      backend_pool_names  = list(string)
+      probe_name         = string
+    }))
+    probes = list(object({
+      name     = string
+      protocol = string
+      port     = number
+    }))
+  })
+}
+
+resource "azurerm_lb_rule" "this" {
+  for_each = { for r in var.lb_config.rules : r.name => r }
+
+  name                = each.value.name
+  loadbalancer_id     = azurerm_lb.example.id
+  backend_address_pool_ids = [
+    for bp_name in each.value.backend_pool_names :
+    azurerm_lb_backend_address_pool.this[bp_name].id
+  ]
+  probe_id = azurerm_lb_probe.this[each.value.probe_name].id
+}
+
+resource "azurerm_lb_probe" "this" {
+  for_each = { for p in var.lb_config.probes : p.name => p }
+
+  name            = each.value.name
+  protocol        = each.value.protocol
+  port            = each.value.port
+  loadbalancer_id = azurerm_lb.example.id
+}
+
+समझाइश:
+
+for_each को map देना जरूरी है ताकि resource को unique key मिले।
+
+इसलिए list को map में convert कर रहे हैं name को key बनाकर।
+
+each.value से उस particular item (rule या probe) का पूरा data मिल जाता है।
+
+फिर backend pools की list (backend_pool_names) में loop कर के उन backend pools 
+के IDs निकाल रहे हैं।
+
+TL;DR:
+Code Snippet	मतलब
+for_each = { for r in list : r.name => r }	list को map में बदलना, key = name
+each.value	current map के value (object) को access करना
+for bp_name in each.value.backend_pool_names	
+उस object के backend_pool_names list में loop करना
