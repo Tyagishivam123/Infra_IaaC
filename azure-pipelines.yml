@@ -1,0 +1,116 @@
+trigger:
+- featurebranch
+
+pool:
+  name: Rain-monsoon
+parameters:
+  - name: Testing
+    type: boolean
+    default: false
+variables:
+  directory: '$(System.DefaultWorkingDirectory)'
+  
+  sa: sept15shiv
+  blob: statefile
+stages: 
+- stage: Build
+  displayName: Build stage
+  jobs:
+  - job: Job1
+    steps:
+    - task: TerraformInstaller@1
+      inputs:
+        terraformVersion: 'latest'
+    - task: TerraformTask@5
+      inputs:
+          provider: 'azurerm'
+          command: 'init'
+          workingDirectory: $(directory)
+          backendServiceArm: 'sept'
+          backendAzureRmStorageAccountName: $(sa)
+          backendAzureRmContainerName: $(blob)
+          backendAzureRmKey: 'tfstate'
+      displayName: Terraform Fmt & validate
+    - task: TerraformTask@5
+      inputs:
+        provider: 'azurerm'
+        command: 'init'
+        workingDirectory: $(directory)
+        backendServiceArm: 'sept'
+        backendAzureRmStorageAccountName: $(sa)
+        backendAzureRmContainerName: $(blob)
+        backendAzureRmKey: 'tfstate'
+    - task: TerraformTask@5
+      inputs:
+        provider: 'azurerm'
+        command: 'custom'
+        workingDirectory: $(directory)
+        outputTo: 'console'
+        customCommand: 'fmt'
+        environmentServiceNameAzureRM: 'sept'
+    - task: TerraformTask@5
+      inputs:
+        provider: 'azurerm'
+        command: 'validate'
+
+      displayName: Terraform Plan
+    - task: TerraformTask@5
+      inputs:
+            provider: 'azurerm'
+            command: 'plan'
+            workingDirectory: $(directory)
+            environmentServiceNameAzureRM: 'sept'
+
+- stage: Test
+  displayName: Test stage
+  dependsOn: Build
+  jobs:
+  - job: Job4
+    displayName: Scanning
+    steps:
+    - task: tfsec@1
+      inputs:
+        version: 'v1.26.0'
+        args: '--soft-fail'
+        dir: '$(System.DefaultWorkingDirectory)'
+    
+  - job: Job5
+    pool: server
+    displayName: Manual validation
+    
+    condition: succeeded('Build.Job1')
+    steps:
+    - task: ManualValidation@1
+      inputs:
+        notifyUsers: 'rt062232@gmail.com'
+        instructions: 'Review & validate the code'
+        onTimeout: 'resume'
+  
+- stage: Deploy
+  displayName: Deploy stage
+  dependsOn: Test
+  condition: eq(${{ parameters.Testing }}, true)
+  jobs:
+  - job: Job6
+    steps:
+    - task: TerraformInstaller@1
+      inputs:
+        terraformVersion: 'latest'
+    - task: TerraformTask@5
+      inputs:
+        provider: 'azurerm'
+        command: 'init'
+        workingDirectory: $(directory)
+        backendServiceArm: 'sept'
+        backendAzureRmStorageAccountName: $(sa)
+        backendAzureRmContainerName: $(blob)
+        backendAzureRmKey: 'tfstate'
+      displayName: Terraform Apply
+      # condition: succeeded('Test.Job5')
+    - task: TerraformTask@5
+      inputs:
+        provider: 'azurerm'
+        command: 'apply'
+        workingDirectory: $(directory)
+        environmentServiceNameAzureRM: 'sept'
+
